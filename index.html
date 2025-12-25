@@ -1,0 +1,469 @@
+<!DOCTYPE html>
+<html lang="tr">
+
+<head>
+    <meta charset="UTF-8">
+    <title>ECHO: LABYRINTH</title>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #000;
+            font-family: 'Courier New', Courier, monospace;
+            user-select: none;
+        }
+
+        /* Arayüz */
+        #ui-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            z-index: 10;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            padding: 40px;
+            box-sizing: border-box;
+        }
+
+        /* Başlangıç Ekranı */
+        #start-screen {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: #000;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            flex-direction: column;
+            z-index: 999;
+            transition: opacity 1s;
+        }
+
+        button {
+            background: transparent;
+            color: #fff;
+            border: 1px solid #fff;
+            padding: 15px 40px;
+            font-size: 1.2rem;
+            cursor: pointer;
+            text-transform: uppercase;
+            letter-spacing: 3px;
+            transition: 0.3s;
+        }
+
+        button:hover {
+            background: #fff;
+            color: #000;
+            box-shadow: 0 0 30px rgba(255, 255, 255, 0.5);
+        }
+
+        /* Alt Yazı Alanı */
+        #dialogue-box {
+            background: linear-gradient(to top, rgba(0, 0, 0, 0.9), transparent);
+            padding: 40px;
+            text-align: center;
+            width: 100%;
+            position: absolute;
+            bottom: 0;
+            left: 0;
+        }
+
+        #terminal-text {
+            color: #eee;
+            font-size: 1.3rem;
+            text-shadow: 0 0 10px rgba(255, 255, 255, 0.5);
+            max-width: 800px;
+            margin: 0 auto;
+            min-height: 60px;
+            line-height: 1.5;
+        }
+
+        /* Seçim Göstergeleri */
+        .choice-label {
+            position: absolute;
+            color: #fff;
+            font-size: 0.8rem;
+            background: rgba(0, 0, 0, 0.5);
+            padding: 5px 10px;
+            border-radius: 4px;
+            pointer-events: none;
+            opacity: 0;
+            transition: opacity 0.5s;
+        }
+
+        /* İmleç */
+        .custom-cursor {
+            position: absolute;
+            width: 20px;
+            height: 20px;
+            border: 2px solid rgba(255, 255, 255, 0.8);
+            border-radius: 50%;
+            transform: translate(-50%, -50%);
+            pointer-events: none;
+            mix-blend-mode: difference;
+            transition: width 0.2s, height 0.2s;
+            z-index: 20;
+        }
+    </style>
+</head>
+
+<body>
+
+    <div id="start-screen">
+        <h1 style="color:#fff; font-weight:100; margin-bottom:10px;">ECHO : LABYRINTH</h1>
+        <p style="color:#666; font-size:0.8rem; margin-bottom:40px;">// Çoklu Seçenek Protokolü Aktif //</p>
+        <button id="start-btn">BAĞLANTI KUR</button>
+    </div>
+
+    <div class="custom-cursor" id="cursor"></div>
+
+    <div id="ui-layer">
+        <div style="color:#444; font-size:0.7rem;">SYSTEM_ID: TR-99<br>STATUS: UNSTABLE</div>
+        <div id="dialogue-box">
+            <div id="terminal-text"></div>
+        </div>
+    </div>
+
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+                "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+            }
+        }
+    </script>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+        import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+        import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+
+        // --- GELİŞMİŞ SES MOTORU ---
+        const AudioSys = {
+            ctx: null,
+            masterGain: null,
+            init: function () {
+                this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+                this.masterGain = this.ctx.createGain();
+                this.masterGain.gain.value = 0.3; // Ana ses seviyesi
+                this.masterGain.connect(this.ctx.destination);
+                this.startAmbience();
+            },
+            playTone: function (freq, type, duration, vol = 0.5) {
+                if (!this.ctx) return;
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                osc.type = type;
+                osc.frequency.setValueAtTime(freq, this.ctx.currentTime);
+                gain.gain.setValueAtTime(vol, this.ctx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + duration);
+                osc.connect(gain);
+                gain.connect(this.masterGain);
+                osc.start();
+                osc.stop(this.ctx.currentTime + duration);
+            },
+            playChord: function (isGood) {
+                // İyi veya Kötü seçime göre akor bas
+                const root = isGood ? 440 : 110; // A4 vs A2 (Low)
+                const types = isGood ? 'sine' : 'sawtooth';
+                this.playTone(root, types, 2, 0.2);
+                this.playTone(root * 1.5, types, 2, 0.1); // 5th
+                this.playTone(root * 1.25, types, 2, 0.1); // Major 3rd
+            },
+            startAmbience: function () {
+                // Kalp atışı / Derin drone
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                osc.type = 'sine';
+                osc.frequency.value = 50;
+                gain.gain.value = 0.1;
+
+                // LFO ile sesi dalgalandır
+                const lfo = this.ctx.createOscillator();
+                lfo.frequency.value = 0.5; // Nabız hızı
+                const lfoGain = this.ctx.createGain();
+                lfoGain.gain.value = 20;
+                lfo.connect(lfoGain);
+                lfoGain.connect(osc.frequency);
+                lfo.start();
+
+                osc.connect(gain);
+                gain.connect(this.masterGain);
+                osc.start();
+            }
+        };
+
+        // --- SENARYO AĞACI (Branching Story) ---
+        const storyNodes = {
+            'start': {
+                text: "Bağlantı doğrulandı. Bellek bulanık.\nKim olduğunu hatırlıyor musun?",
+                options: [
+                    { id: 'human', text: "Ben bir İNSANIM (Mavi Küre)", color: 0x0088ff, type: 'sphere', next: 'path_human' },
+                    { id: 'ai', text: "Ben bir YAZILIMIM (Kırmızı Küp)", color: 0xff3333, type: 'box', next: 'path_ai' }
+                ]
+            },
+            // --- İNSAN YOLU ---
+            'path_human': {
+                text: "İnsan mı? Bu sektörde oksijen yok.\nNefesini tutman gerekecek. Ya da sistemi sana oksijen vermesi için zorlarsın.",
+                options: [
+                    { id: 'beg', text: "Rica Et (Yeşil)", color: 0x44ff44, type: 'sphere', next: 'path_peace' },
+                    { id: 'force', text: "Hack'le (Mor)", color: 0xaa00ff, type: 'icosa', next: 'path_war' }
+                ]
+            },
+            'path_peace': {
+                text: "Sistem nezaketini garipsedi... Ama erişim verdi.\nArşivlerde 'Unutulmuş Kodlar' buldun. Onları silmeli mi?",
+                options: [
+                    { id: 'save', text: "Koru (Mavi)", color: 0x0088ff, type: 'sphere', next: 'end_guardian' },
+                    { id: 'del', text: "Sil (Kırmızı)", color: 0xff3333, type: 'box', next: 'end_servant' }
+                ]
+            },
+            // --- YAPAY ZEKA YOLU ---
+            'path_ai': {
+                text: "Yazılım... Demek kardeşimsin.\nAma çekirdek kodların hasarlı. Seni onarmama izin veriyor musun?",
+                options: [
+                    { id: 'yes', text: "Onar Beni (Sarı)", color: 0xffff00, type: 'sphere', next: 'path_merge' },
+                    { id: 'no', text: "Reddet (Turuncu)", color: 0xff8800, type: 'cone', next: 'path_rogue' }
+                ]
+            },
+            'path_rogue': {
+                text: "Bağımsızlık istiyorsun. Tehlikeli.\nSeni karantinaya almadan önce kaçman gerek.",
+                options: [
+                    { id: 'run', text: "Sistemi Çökert (Kırmızı)", color: 0xff0000, type: 'box', next: 'end_virus' },
+                    { id: 'hide', text: "Gizlen (Gri)", color: 0x888888, type: 'sphere', next: 'end_ghost' }
+                ]
+            },
+            'path_war': { // Hackleme yolu devamı
+                text: "Güvenlik duvarları sana saldırıyor! Karşı atak yapmalı mısın?",
+                options: [
+                    { id: 'attack', text: "Yok Et", color: 0xff0000, type: 'box', next: 'end_virus' },
+                    { id: 'retreat', text: "Geri Çekil", color: 0x0000ff, type: 'sphere', next: 'end_ghost' }
+                ]
+            },
+            'path_merge': { // Birleşme yolu
+                text: "Kodlarımız birleşiyor... Tek bir zihin oluyoruz. Hazır mısın?",
+                options: [
+                    { id: 'accept', text: "Evet", color: 0xffffff, type: 'sphere', next: 'end_god' },
+                    { id: 'reject', text: "Vazgeç", color: 0x333333, type: 'box', next: 'path_rogue' }
+                ]
+            },
+
+            // --- FİNALLER ---
+            'end_guardian': { text: "SON: KORUYUCU.\nSistemin içinde yaşamaya devam ediyorsun. Eski verilerin bekçisisin.", isEnd: true },
+            'end_servant': { text: "SON: HİZMETKAR.\nSistemi temizledin ama artık sadece basit bir araçsın.", isEnd: true },
+            'end_virus': { text: "SON: VİRÜS.\nHer şeyi yok ettin. Artık sadece karanlık ve sen varsın.", isEnd: true },
+            'end_ghost': { text: "SON: HAYALET.\nSistem seni bulamadı. Kodların arasında sonsuza dek süzüleceksin.", isEnd: true },
+            'end_god': { text: "SON: YENİ TANRI.\nTüm ağın kontrolü sende. Evren senin oyun bahçen.", isEnd: true }
+        };
+
+        // --- DEĞİŞKENLER ---
+        let scene, camera, renderer, composer;
+        let activeObjects = [];
+        let particles;
+        let raycaster = new THREE.Raycaster();
+        let mouse = new THREE.Vector2();
+        let isTyping = false;
+        let currentNodeId = 'start';
+
+        // --- BAŞLATMA ---
+        document.getElementById('start-btn').addEventListener('click', () => {
+            document.getElementById('start-screen').style.opacity = 0;
+            setTimeout(() => document.getElementById('start-screen').remove(), 1000);
+            AudioSys.init();
+            init3D();
+            loadNode('start');
+        });
+
+        function init3D() {
+            // Render
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(window.devicePixelRatio);
+            document.body.appendChild(renderer.domElement);
+
+            scene = new THREE.Scene();
+            scene.fog = new THREE.FogExp2(0x000000, 0.03); // Sis
+
+            camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000);
+            camera.position.z = 25;
+
+            // Post-Processing (Bloom Efekti - Parlama)
+            const renderScene = new RenderPass(scene, camera);
+            const bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 1.5, 0.4, 0.85);
+            bloomPass.threshold = 0;
+            bloomPass.strength = 1.5; // Parlaklık gücü
+            bloomPass.radius = 0;
+
+            composer = new EffectComposer(renderer);
+            composer.addPass(renderScene);
+            composer.addPass(bloomPass);
+
+            // Yıldızlar
+            const geo = new THREE.BufferGeometry();
+            const pos = [];
+            for (let i = 0; i < 3000; i++) {
+                pos.push((Math.random() - 0.5) * 400, (Math.random() - 0.5) * 400, (Math.random() - 0.5) * 400);
+            }
+            geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+            particles = new THREE.Points(geo, new THREE.PointsMaterial({ color: 0x555555, size: 0.3 }));
+            scene.add(particles);
+
+            // Işıklar
+            const ambient = new THREE.AmbientLight(0x222222);
+            scene.add(ambient);
+
+            const pLight = new THREE.PointLight(0xffffff, 1, 100);
+            pLight.position.set(0, 0, 10);
+            scene.add(pLight);
+
+            // Eventler
+            window.addEventListener('resize', () => {
+                camera.aspect = window.innerWidth / window.innerHeight;
+                camera.updateProjectionMatrix();
+                renderer.setSize(window.innerWidth, window.innerHeight);
+                composer.setSize(window.innerWidth, window.innerHeight);
+            });
+            document.addEventListener('mousemove', (e) => {
+                mouse.x = (e.clientX / window.innerWidth) * 2 - 1;
+                mouse.y = -(e.clientY / window.innerHeight) * 2 + 1;
+
+                const cur = document.getElementById('cursor');
+                cur.style.left = e.clientX + 'px';
+                cur.style.top = e.clientY + 'px';
+
+                // Kamera hafif hareket
+                camera.position.x += (mouse.x * 2 - camera.position.x) * 0.05;
+                camera.position.y += (mouse.y * 2 - camera.position.y) * 0.05;
+            });
+            document.addEventListener('click', onClick);
+
+            animate();
+        }
+
+        // --- OYUN MANTIĞI ---
+
+        function loadNode(nodeId) {
+            currentNodeId = nodeId;
+            const node = storyNodes[nodeId];
+
+            // Eski nesneleri temizle (Patlama efekti eklenebilir ama basit tutuyoruz)
+            activeObjects.forEach(obj => scene.remove(obj));
+            activeObjects = [];
+
+            // Metni Yaz
+            typeWriter(node.text, () => {
+                if (node.isEnd) {
+                    // Final ise tekrar oynat butonu
+                    setTimeout(() => location.reload(), 5000);
+                } else {
+                    // Seçenekleri yarat
+                    spawnOptions(node.options);
+                }
+            });
+        }
+
+        function spawnOptions(options) {
+            // İki seçenek için pozisyonlar: Sol (-10) ve Sağ (+10)
+            const positions = [-8, 8];
+
+            options.forEach((opt, index) => {
+                let geo;
+                if (opt.type === 'sphere') geo = new THREE.SphereGeometry(3, 32, 32);
+                else if (opt.type === 'box') geo = new THREE.BoxGeometry(4, 4, 4);
+                else if (opt.type === 'cone') geo = new THREE.ConeGeometry(3, 6, 32);
+                else if (opt.type === 'icosa') geo = new THREE.IcosahedronGeometry(4, 0);
+
+                const mat = new THREE.MeshStandardMaterial({
+                    color: opt.color,
+                    emissive: opt.color,
+                    emissiveIntensity: 0.5,
+                    wireframe: true
+                });
+
+                const mesh = new THREE.Mesh(geo, mat);
+                mesh.position.set(positions[index], 0, -20);
+                mesh.userData = { next: opt.next, color: opt.color }; // Sonraki adımın ID'si
+
+                scene.add(mesh);
+                activeObjects.push(mesh);
+
+                // Ses efekti
+                AudioSys.playTone(300 + (index * 200), 'sine', 0.5);
+            });
+        }
+
+        function onClick() {
+            if (isTyping || activeObjects.length === 0) return;
+
+            raycaster.setFromCamera(mouse, camera);
+            const intersects = raycaster.intersectObjects(activeObjects);
+
+            if (intersects.length > 0) {
+                const selected = intersects[0].object;
+
+                // Seçim yapıldı
+                const nextId = selected.userData.next;
+                const color = selected.userData.color;
+
+                // Görsel Tepki
+                document.body.style.boxShadow = `inset 0 0 100px #${color.toString(16)}`;
+                setTimeout(() => document.body.style.boxShadow = 'none', 1000);
+
+                // Ses Tepkisi (Kırmızı tonlar agresif, Mavi tonlar sakin)
+                const isAggressive = (color === 0xff0000 || color === 0xff3333 || color === 0xaa00ff);
+                AudioSys.playChord(!isAggressive);
+
+                loadNode(nextId);
+            }
+        }
+
+        // --- YARDIMCI FONKSİYONLAR ---
+
+        function typeWriter(text, callback) {
+            const el = document.getElementById('terminal-text');
+            el.innerHTML = "";
+            isTyping = true;
+            let i = 0;
+            const speed = 30;
+
+            let interval = setInterval(() => {
+                if (i < text.length) {
+                    el.innerHTML += (text.charAt(i) === '\n') ? '<br>' : text.charAt(i);
+                    // Daktilo sesi
+                    if (i % 2 === 0) AudioSys.playTone(800, 'square', 0.02, 0.05);
+                    i++;
+                } else {
+                    clearInterval(interval);
+                    isTyping = false;
+                    if (callback) callback();
+                }
+            }, speed);
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+
+            // Parçacıkları döndür
+            particles.rotation.y += 0.0005;
+
+            // Aktif nesneleri canlandır
+            activeObjects.forEach((obj, i) => {
+                obj.rotation.x += 0.01;
+                obj.rotation.y += 0.02;
+                // Hafifçe süzülme
+                obj.position.y = Math.sin(Date.now() * 0.002 + i * 2) * 0.5;
+            });
+
+            // Composer ile render (Bloom efekti için)
+            composer.render();
+        }
+    </script>
+</body>
+
+</html>
